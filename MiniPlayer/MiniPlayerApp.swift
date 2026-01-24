@@ -46,7 +46,7 @@ struct WindowAccessor: NSViewRepresentable {
                 newWindow.isMovableByWindowBackground = true
                 newWindow.level = .floating
                 newWindow.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-                newWindow.backgroundColor = .windowBackgroundColor
+                newWindow.backgroundColor = .black
 
                 // Find the screen with the dock
                 let screenWithDock = NSScreen.screens.first { screen in

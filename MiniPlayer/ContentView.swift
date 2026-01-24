@@ -144,6 +144,8 @@ struct ContentView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
+            Color.black.ignoresSafeArea()
+
             // Main content
             HStack(spacing: 16) {
                 // Song info
@@ -174,18 +176,27 @@ struct ContentView: View {
                                 .font(.system(size: 14))
                         }
                         .buttonStyle(.plain)
+                        .onHover { hovering in
+                            if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                        }
 
                         Button(action: { spotify.playPause() }) {
                             Image(systemName: spotify.isPlaying ? "pause.fill" : "play.fill")
                                 .font(.system(size: 18))
                         }
                         .buttonStyle(.plain)
+                        .onHover { hovering in
+                            if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                        }
 
                         Button(action: { spotify.nextTrack() }) {
                             Image(systemName: "forward.fill")
                                 .font(.system(size: 14))
                         }
                         .buttonStyle(.plain)
+                        .onHover { hovering in
+                            if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                        }
                     }
                 }
             }
