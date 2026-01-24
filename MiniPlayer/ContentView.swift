@@ -7,7 +7,104 @@
 
 import SwiftUI
 
+class SpotifyManager: ObservableObject {
+    @Published var songTitle: String = "Not Playing"
+    @Published var artistName: String = "-"
+    @Published var isPlaying: Bool = false
+    @Published var debugInfo: String = ""
+
+    private var timer: Timer?
+
+    init() {
+        startPolling()
+    }
+
+    func startPolling() {
+        updateNowPlaying()
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
+            self.updateNowPlaying()
+        }
+    }
+
+    func updateNowPlaying() {
+        DispatchQueue.global(qos: .background).async {
+            let script = """
+                if application "Spotify" is running then
+                    tell application "Spotify"
+                        if player state is playing then
+                            return "playing|" & name of current track & "|" & artist of current track
+                        else if player state is paused then
+                            return "paused|" & name of current track & "|" & artist of current track
+                        else
+                            return "stopped||"
+                        end if
+                    end tell
+                else
+                    return "closed||"
+                end if
+            """
+
+            var error: NSDictionary?
+            if let appleScript = NSAppleScript(source: script) {
+                let result = appleScript.executeAndReturnError(&error)
+                if let error = error {
+                    DispatchQueue.main.async {
+                        self.debugInfo = "Error: \(error)"
+                    }
+                    return
+                }
+                if let output = result.stringValue {
+                    let parts = output.components(separatedBy: "|")
+                    DispatchQueue.main.async {
+                        self.debugInfo = "Output: \(output)"
+                        if parts.count >= 3 {
+                            self.isPlaying = parts[0] == "playing"
+                            self.songTitle = parts[1].isEmpty ? "Not Playing" : parts[1]
+                            self.artistName = parts[2].isEmpty ? "-" : parts[2]
+                        }
+                    }
+                } else {
+                    DispatchQueue.main.async {
+                        self.debugInfo = "No output from script"
+                    }
+                }
+            } else {
+                DispatchQueue.main.async {
+                    self.debugInfo = "Failed to create script"
+                }
+            }
+        }
+    }
+
+    func playPause() {
+        runSpotifyCommand("playpause")
+    }
+
+    func nextTrack() {
+        runSpotifyCommand("next track")
+    }
+
+    func previousTrack() {
+        runSpotifyCommand("previous track")
+    }
+
+    private func runSpotifyCommand(_ command: String) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let script = """
+                if application "Spotify" is running then
+                    tell application "Spotify" to \(command)
+                end if
+            """
+            var error: NSDictionary?
+            if let appleScript = NSAppleScript(source: script) {
+                appleScript.executeAndReturnError(&error)
+            }
+        }
+    }
+}
+
 struct ContentView: View {
+    @StateObject private var spotify = SpotifyManager()
     @State private var isHoveringClose = false
 
     var body: some View {
@@ -16,31 +113,35 @@ struct ContentView: View {
             HStack(spacing: 16) {
                 // Song info
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Song Title")
+                    Text(spotify.songTitle)
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
-                    Text("Artist Name")
+                    Text(spotify.artistName)
                         .font(.system(size: 11))
                         .foregroundColor(.secondary)
                         .lineLimit(1)
+                    Text(spotify.debugInfo)
+                        .font(.system(size: 9))
+                        .foregroundColor(.red)
+                        .lineLimit(10)
                 }
                 .frame(minWidth: 100, maxWidth: .infinity, alignment: .leading)
 
                 // Media controls
                 HStack(spacing: 12) {
-                    Button(action: {}) {
+                    Button(action: { spotify.previousTrack() }) {
                         Image(systemName: "backward.fill")
                             .font(.system(size: 14))
                     }
                     .buttonStyle(.plain)
 
-                    Button(action: {}) {
-                        Image(systemName: "play.fill")
+                    Button(action: { spotify.playPause() }) {
+                        Image(systemName: spotify.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 18))
                     }
                     .buttonStyle(.plain)
 
-                    Button(action: {}) {
+                    Button(action: { spotify.nextTrack() }) {
                         Image(systemName: "forward.fill")
                             .font(.system(size: 14))
                     }
