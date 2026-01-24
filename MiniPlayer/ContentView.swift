@@ -6,13 +6,11 @@
 //
 
 import SwiftUI
-import ApplicationServices
 
 class SpotifyManager: ObservableObject {
     @Published var songTitle: String = "Not Playing"
     @Published var artistName: String = "-"
     @Published var isPlaying: Bool = false
-    @Published var debugInfo: String = ""
     @Published var needsPermission: Bool = false
 
     private var timer: Timer?
@@ -42,16 +40,12 @@ class SpotifyManager: ObservableObject {
                 DispatchQueue.main.async {
                     if process.terminationStatus == 0 {
                         self.needsPermission = false
-                        self.debugInfo = "Permission granted!"
                     } else {
-                        self.debugInfo = "Try: tccutil reset AppleEvents"
                         self.openAutomationSettings()
                     }
                 }
             } catch {
-                DispatchQueue.main.async {
-                    self.debugInfo = "Error: \(error.localizedDescription)"
-                }
+                // Permission request failed
             }
         }
     }
@@ -96,9 +90,6 @@ class SpotifyManager: ObservableObject {
                         // -1743 = errAEEventNotPermitted (not authorized)
                         if errorNumber == -1743 {
                             self.needsPermission = true
-                            self.debugInfo = "Permission needed"
-                        } else {
-                            self.debugInfo = "Error: \(error)"
                         }
                     }
                     return
@@ -109,21 +100,12 @@ class SpotifyManager: ObservableObject {
                 if let output = result.stringValue {
                     let parts = output.components(separatedBy: "|")
                     DispatchQueue.main.async {
-                        self.debugInfo = "Output: \(output)"
                         if parts.count >= 3 {
                             self.isPlaying = parts[0] == "playing"
                             self.songTitle = parts[1].isEmpty ? "Not Playing" : parts[1]
                             self.artistName = parts[2].isEmpty ? "-" : parts[2]
                         }
                     }
-                } else {
-                    DispatchQueue.main.async {
-                        self.debugInfo = "No output from script"
-                    }
-                }
-            } else {
-                DispatchQueue.main.async {
-                    self.debugInfo = "Failed to create script"
                 }
             }
         }
@@ -173,10 +155,6 @@ struct ContentView: View {
                         .font(.system(size: 11))
                         .foregroundColor(.secondary)
                         .lineLimit(1)
-                    Text(spotify.debugInfo)
-                        .font(.system(size: 9))
-                        .foregroundColor(.red)
-                        .lineLimit(10)
                 }
                 .frame(minWidth: 100, maxWidth: .infinity, alignment: .leading)
 
