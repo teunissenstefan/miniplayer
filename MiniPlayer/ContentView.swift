@@ -6,17 +6,60 @@
 //
 
 import SwiftUI
+import ApplicationServices
 
 class SpotifyManager: ObservableObject {
     @Published var songTitle: String = "Not Playing"
     @Published var artistName: String = "-"
     @Published var isPlaying: Bool = false
     @Published var debugInfo: String = ""
+    @Published var needsPermission: Bool = false
 
     private var timer: Timer?
 
     init() {
         startPolling()
+    }
+
+    func requestPermission() {
+        // Try running osascript directly - this can trigger the permission prompt
+        DispatchQueue.global(qos: .userInitiated).async {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            process.arguments = ["-e", "tell application \"Spotify\" to name"]
+
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+
+            do {
+                try process.run()
+                process.waitUntilExit()
+
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                let output = String(data: data, encoding: .utf8) ?? ""
+
+                DispatchQueue.main.async {
+                    if process.terminationStatus == 0 {
+                        self.needsPermission = false
+                        self.debugInfo = "Permission granted!"
+                    } else {
+                        self.debugInfo = "Try: tccutil reset AppleEvents"
+                        self.openAutomationSettings()
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.debugInfo = "Error: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    func openAutomationSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     func startPolling() {
@@ -48,10 +91,20 @@ class SpotifyManager: ObservableObject {
             if let appleScript = NSAppleScript(source: script) {
                 let result = appleScript.executeAndReturnError(&error)
                 if let error = error {
+                    let errorNumber = error[NSAppleScript.errorNumber] as? Int ?? 0
                     DispatchQueue.main.async {
-                        self.debugInfo = "Error: \(error)"
+                        // -1743 = errAEEventNotPermitted (not authorized)
+                        if errorNumber == -1743 {
+                            self.needsPermission = true
+                            self.debugInfo = "Permission needed"
+                        } else {
+                            self.debugInfo = "Error: \(error)"
+                        }
                     }
                     return
+                }
+                DispatchQueue.main.async {
+                    self.needsPermission = false
                 }
                 if let output = result.stringValue {
                     let parts = output.components(separatedBy: "|")
@@ -127,25 +180,35 @@ struct ContentView: View {
                 }
                 .frame(minWidth: 100, maxWidth: .infinity, alignment: .leading)
 
-                // Media controls
-                HStack(spacing: 12) {
-                    Button(action: { spotify.previousTrack() }) {
-                        Image(systemName: "backward.fill")
-                            .font(.system(size: 14))
+                // Media controls or permission button
+                if spotify.needsPermission {
+                    Button(action: {
+                        spotify.requestPermission()
+                    }) {
+                        Text("Grant Permission")
+                            .font(.system(size: 11))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.bordered)
+                } else {
+                    HStack(spacing: 12) {
+                        Button(action: { spotify.previousTrack() }) {
+                            Image(systemName: "backward.fill")
+                                .font(.system(size: 14))
+                        }
+                        .buttonStyle(.plain)
 
-                    Button(action: { spotify.playPause() }) {
-                        Image(systemName: spotify.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 18))
-                    }
-                    .buttonStyle(.plain)
+                        Button(action: { spotify.playPause() }) {
+                            Image(systemName: spotify.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 18))
+                        }
+                        .buttonStyle(.plain)
 
-                    Button(action: { spotify.nextTrack() }) {
-                        Image(systemName: "forward.fill")
-                            .font(.system(size: 14))
+                        Button(action: { spotify.nextTrack() }) {
+                            Image(systemName: "forward.fill")
+                                .font(.system(size: 14))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(.leading, 16)
