@@ -25,6 +25,7 @@ class BorderlessWindow: NSWindow {
     }
 }
 
+
 struct WindowAccessor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
@@ -57,7 +58,8 @@ struct WindowAccessor: NSViewRepresentable {
 
                     var frame = newWindow.frame
                     frame.size.height = dockHeight
-                    frame.origin.x = screen.frame.origin.x + (screen.frame.width - frame.width) / 2
+                    frame.size.width = screen.frame.width * 0.3
+                    frame.origin.x = screen.visibleFrame.origin.x
                     frame.origin.y = screen.frame.origin.y
                     newWindow.setFrame(frame, display: true)
                 }
