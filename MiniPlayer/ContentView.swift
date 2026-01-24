@@ -8,34 +8,48 @@
 import SwiftUI
 
 struct ContentView: View {
-    @State private var dockHeight: CGFloat = 0
     @State private var isHoveringClose = false
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             // Main content
-            VStack {
-                HStack {
-                    VStack {
-                        Image(systemName: "globe")
-                            .imageScale(.large)
-                            .foregroundStyle(.tint)
-                        Text("AAA, world!")
-                    }
-                    VStack {
-                        Image(systemName: "globe")
-                            .imageScale(.large)
-                            .foregroundStyle(.tint)
-                        Text("AAA,s world!")
-                    }
+            HStack(spacing: 16) {
+                // Song info
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Song Title")
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                    Text("Artist Name")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
                 }
-                .padding()
+                .frame(minWidth: 100, maxWidth: .infinity, alignment: .leading)
 
-                Text("Dock height: \(Int(dockHeight))px")
-                    .onAppear {
-                        dockHeight = NSScreen.main?.visibleFrame.origin.y ?? 0
+                // Media controls
+                HStack(spacing: 12) {
+                    Button(action: {}) {
+                        Image(systemName: "backward.fill")
+                            .font(.system(size: 14))
                     }
+                    .buttonStyle(.plain)
+
+                    Button(action: {}) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 18))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: {}) {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 14))
+                    }
+                    .buttonStyle(.plain)
+                }
             }
+            .padding(.leading, 16)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             // Custom close button
@@ -53,7 +67,7 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .padding(.leading, 8)
-            .padding(.top, 20)
+            .padding(.top, 10)
             .onHover { hovering in
                 isHoveringClose = hovering
             }
