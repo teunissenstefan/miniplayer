@@ -4,5 +4,7 @@
 <dict>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>MiniPlayer needs permission to control Spotify playback and display the current track.</string>
+	<key>LSUIElement</key>
+	<true/>
 </dict>
 </plist>
