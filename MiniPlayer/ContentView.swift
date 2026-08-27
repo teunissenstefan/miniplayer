@@ -13,6 +13,28 @@ class SpotifyManager: ObservableObject {
     @Published var isPlaying: Bool = false
     @Published var needsPermission: Bool = false
 
+    /// Length of the current track, in seconds. Zero when nothing is loaded.
+    @Published var duration: Double = 0
+
+    // Spotify is only polled once a second, which is far too coarse to animate a
+    // progress bar with. Instead of showing the polled value directly, remember
+    // where the playhead was at the last poll and extrapolate from the clock.
+    private var positionAtSync: Double = 0
+    private var syncedAt: Date = .distantPast
+
+    /// Playhead position in seconds, interpolated between polls.
+    var position: Double {
+        guard duration > 0 else { return 0 }
+        let elapsed = isPlaying ? Date().timeIntervalSince(syncedAt) : 0
+        return min(positionAtSync + elapsed, duration)
+    }
+
+    /// Playhead position as a 0...1 fraction of the track.
+    var progress: Double {
+        guard duration > 0 else { return 0 }
+        return min(max(position / duration, 0), 1)
+    }
+
     private var timer: Timer?
 
     init() {
@@ -65,19 +87,23 @@ class SpotifyManager: ObservableObject {
 
     func updateNowPlaying() {
         DispatchQueue.global(qos: .background).async {
+            // Fields are separated by U+0001 rather than a printable character so
+            // that a track or artist name can never split a field.
+            // `player position` is in seconds (a real), `duration` is in
+            // milliseconds. The position is sent as an integer count of
+            // milliseconds because AppleScript renders reals with the system
+            // decimal separator, which is not always a dot.
             let script = """
+                set d to character id 1
                 if application "Spotify" is running then
                     tell application "Spotify"
-                        if player state is playing then
-                            return "playing|" & name of current track & "|" & artist of current track
-                        else if player state is paused then
-                            return "paused|" & name of current track & "|" & artist of current track
-                        else
-                            return "stopped||"
-                        end if
+                        if player state is stopped then return "stopped"
+                        set s to "paused"
+                        if player state is playing then set s to "playing"
+                        return s & d & (name of current track) & d & (artist of current track) & d & (((player position) * 1000) as integer as text) & d & ((duration of current track) as text)
                     end tell
                 else
-                    return "closed||"
+                    return "closed"
                 end if
             """
 
@@ -98,13 +124,23 @@ class SpotifyManager: ObservableObject {
                     self.needsPermission = false
                 }
                 if let output = result.stringValue {
-                    let parts = output.components(separatedBy: "|")
+                    let parts = output.components(separatedBy: "\u{01}")
                     DispatchQueue.main.async {
-                        if parts.count >= 3 {
-                            self.isPlaying = parts[0] == "playing"
-                            self.songTitle = parts[1].isEmpty ? "Not Playing" : parts[1]
-                            self.artistName = parts[2].isEmpty ? "-" : parts[2]
+                        guard parts.count >= 5 else {
+                            // "closed" or "stopped" - nothing is loaded.
+                            self.isPlaying = false
+                            self.songTitle = "Not Playing"
+                            self.artistName = "-"
+                            self.duration = 0
+                            self.positionAtSync = 0
+                            return
                         }
+                        self.isPlaying = parts[0] == "playing"
+                        self.songTitle = parts[1].isEmpty ? "Not Playing" : parts[1]
+                        self.artistName = parts[2].isEmpty ? "-" : parts[2]
+                        self.duration = (Double(parts[4]) ?? 0) / 1000
+                        self.positionAtSync = (Double(parts[3]) ?? 0) / 1000
+                        self.syncedAt = Date()
                     }
                 }
             }
@@ -123,6 +159,21 @@ class SpotifyManager: ObservableObject {
         runSpotifyCommand("previous track")
     }
 
+    /// Jumps to a 0...1 fraction of the current track.
+    func seek(toFraction fraction: Double) {
+        guard duration > 0 else { return }
+        let target = min(max(fraction, 0), 1) * duration
+
+        // Move the playhead locally right away so the bar tracks the click
+        // instead of waiting for the next poll to catch up.
+        positionAtSync = target
+        syncedAt = Date()
+        objectWillChange.send()
+
+        // String(format:) is not localized, so this always uses a dot.
+        runSpotifyCommand("set player position to \(String(format: "%.3f", target))")
+    }
+
     private func runSpotifyCommand(_ command: String) {
         DispatchQueue.global(qos: .userInitiated).async {
             let script = """
@@ -135,6 +186,56 @@ class SpotifyManager: ObservableObject {
                 appleScript.executeAndReturnError(&error)
             }
         }
+    }
+}
+
+/// A hairline progress bar pinned to the bottom edge of the window. Click
+/// anywhere along it to seek.
+struct ProgressBar: View {
+    @ObservedObject var spotify: SpotifyManager
+    @State private var isHovering = false
+
+    private let idleHeight: CGFloat = 2
+    private let hoverHeight: CGFloat = 4
+    /// The bar is only a couple of points tall, so it gets a taller invisible
+    /// strip above it to be clickable.
+    private let hitHeight: CGFloat = 12
+
+    var body: some View {
+        GeometryReader { geo in
+            // Redraw often enough to look continuous while playing, and drop to
+            // a slow tick when there is nothing to animate.
+            TimelineView(.periodic(from: .now, by: spotify.isPlaying ? 1.0 / 20.0 : 1.0)) { _ in
+                let height = isHovering ? hoverHeight : idleHeight
+
+                ZStack(alignment: .leading) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.12))
+                    Rectangle()
+                        .fill(Color.white.opacity(isHovering ? 0.9 : 0.55))
+                        .frame(width: geo.size.width * spotify.progress)
+                }
+                .frame(height: height)
+                .frame(height: hitHeight, alignment: .bottom)
+                .animation(.easeOut(duration: 0.12), value: isHovering)
+            }
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                isHovering = hovering
+                if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            }
+            .gesture(
+                // minimumDistance 0 makes this fire on a plain click, and takes
+                // priority over the window's drag-to-move behaviour.
+                DragGesture(minimumDistance: 0)
+                    .onEnded { value in
+                        guard geo.size.width > 0 else { return }
+                        spotify.seek(toFraction: value.location.x / geo.size.width)
+                    }
+            )
+        }
+        .frame(height: hitHeight)
+        .opacity(spotify.duration > 0 ? 1 : 0)
     }
 }
 
@@ -204,6 +305,12 @@ struct ContentView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Track progress along the bottom edge
+            if !spotify.needsPermission {
+                ProgressBar(spotify: spotify)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            }
 
             // Custom close button
             Button(action: {
