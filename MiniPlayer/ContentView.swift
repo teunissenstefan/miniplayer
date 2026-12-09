@@ -35,10 +35,36 @@ class SpotifyManager: ObservableObject {
         return min(max(position / duration, 0), 1)
     }
 
+    private enum PlayerBackend {
+        case spotify
+        case spotifast(executableURL: URL)
+    }
+
     private var timer: Timer?
 
     init() {
         startPolling()
+    }
+
+    /// Returns Spotify if running; otherwise Spotifast if running.
+    private func activeBackend() -> PlayerBackend? {
+        let isSpotifyRunning = NSRunningApplication
+            .runningApplications(withBundleIdentifier: "com.spotify.client")
+            .contains { !$0.isTerminated }
+        if isSpotifyRunning {
+            return .spotify
+        }
+
+        if let spotifast = NSRunningApplication
+            .runningApplications(withBundleIdentifier: "rocks.spotifast.Spotifast")
+            .first(where: { !$0.isTerminated }) {
+            let executableURL = spotifast.executableURL
+                ?? spotifast.bundleURL?.appendingPathComponent("Contents/MacOS/Spotifast")
+                ?? URL(fileURLWithPath: "/Applications/Spotifast.app/Contents/MacOS/Spotifast")
+            return .spotifast(executableURL: executableURL)
+        }
+
+        return nil
     }
 
     func requestPermission() {
@@ -86,77 +112,127 @@ class SpotifyManager: ObservableObject {
     }
 
     func updateNowPlaying() {
+        let backend = activeBackend()
         DispatchQueue.global(qos: .background).async {
-            // Fields are separated by U+0001 rather than a printable character so
-            // that a track or artist name can never split a field.
-            // `player position` is in seconds (a real), `duration` is in
-            // milliseconds. The position is sent as an integer count of
-            // milliseconds because AppleScript renders reals with the system
-            // decimal separator, which is not always a dot.
-            let script = """
-                set d to character id 1
-                if application "Spotify" is running then
-                    tell application "Spotify"
-                        if player state is stopped then return "stopped"
-                        set s to "paused"
-                        if player state is playing then set s to "playing"
-                        return s & d & (name of current track) & d & (artist of current track) & d & (((player position) * 1000) as integer as text) & d & ((duration of current track) as text)
-                    end tell
-                else
-                    return "closed"
-                end if
-            """
-
-            var error: NSDictionary?
-            if let appleScript = NSAppleScript(source: script) {
-                let result = appleScript.executeAndReturnError(&error)
-                if let error = error {
-                    let errorNumber = error[NSAppleScript.errorNumber] as? Int ?? 0
-                    DispatchQueue.main.async {
-                        // -1743 = errAEEventNotPermitted (not authorized)
-                        if errorNumber == -1743 {
-                            self.needsPermission = true
-                        }
-                    }
-                    return
-                }
+            switch backend {
+            case .spotify:
+                self.pollSpotify()
+            case .spotifast(let executableURL):
+                self.pollSpotifast(executableURL: executableURL)
+            case nil:
                 DispatchQueue.main.async {
                     self.needsPermission = false
-                }
-                if let output = result.stringValue {
-                    let parts = output.components(separatedBy: "\u{01}")
-                    DispatchQueue.main.async {
-                        guard parts.count >= 5 else {
-                            // "closed" or "stopped" - nothing is loaded.
-                            self.isPlaying = false
-                            self.songTitle = "Not Playing"
-                            self.artistName = "-"
-                            self.duration = 0
-                            self.positionAtSync = 0
-                            return
-                        }
-                        self.isPlaying = parts[0] == "playing"
-                        self.songTitle = parts[1].isEmpty ? "Not Playing" : parts[1]
-                        self.artistName = parts[2].isEmpty ? "-" : parts[2]
-                        self.duration = (Double(parts[4]) ?? 0) / 1000
-                        self.positionAtSync = (Double(parts[3]) ?? 0) / 1000
-                        self.syncedAt = Date()
-                    }
+                    self.clearTrackState()
                 }
             }
         }
     }
 
+    private func pollSpotify() {
+        // Fields are separated by U+0001 rather than a printable character so
+        // that a track or artist name can never split a field.
+        // `player position` is in seconds (a real), `duration` is in
+        // milliseconds. The position is sent as an integer count of
+        // milliseconds because AppleScript renders reals with the system
+        // decimal separator, which is not always a dot.
+        let script = """
+            set d to character id 1
+            if application "Spotify" is running then
+                tell application "Spotify"
+                    if player state is stopped then return "stopped"
+                    set s to "paused"
+                    if player state is playing then set s to "playing"
+                    return s & d & (name of current track) & d & (artist of current track) & d & (((player position) * 1000) as integer as text) & d & ((duration of current track) as text)
+                end tell
+            else
+                return "closed"
+            end if
+        """
+
+        var error: NSDictionary?
+        guard let appleScript = NSAppleScript(source: script) else { return }
+        let result = appleScript.executeAndReturnError(&error)
+        if let error = error {
+            let errorNumber = error[NSAppleScript.errorNumber] as? Int ?? 0
+            DispatchQueue.main.async {
+                // -1743 = errAEEventNotPermitted (not authorized)
+                if errorNumber == -1743 {
+                    self.needsPermission = true
+                }
+            }
+            return
+        }
+
+        guard let output = result.stringValue else { return }
+        let parts = output.components(separatedBy: "\u{01}")
+        DispatchQueue.main.async {
+            self.needsPermission = false
+            guard parts.count >= 5 else {
+                // "closed" or "stopped" - nothing is loaded.
+                self.clearTrackState()
+                return
+            }
+            self.applyPlaybackState(
+                isPlaying: parts[0] == "playing",
+                title: parts[1],
+                artist: parts[2],
+                positionMs: Double(parts[3]) ?? 0,
+                durationMs: Double(parts[4]) ?? 0
+            )
+        }
+    }
+
+    private func pollSpotifast(executableURL: URL) {
+        let output = runSpotifastCLI(executableURL: executableURL, arguments: ["now-playing", "--raw"])
+        let line = output?.trimmingCharacters(in: .newlines) ?? ""
+        let parts = line.components(separatedBy: "\t")
+
+        // Tab-separated fields:
+        // state, title, artists, album, position_ms, duration_ms, ...
+        // Spotifast provides all track artists comma-separated in `artists`.
+        DispatchQueue.main.async {
+            self.needsPermission = false
+            guard parts.count >= 6, parts[0] == "playing" || parts[0] == "paused" else {
+                self.clearTrackState()
+                return
+            }
+            self.applyPlaybackState(
+                isPlaying: parts[0] == "playing",
+                title: parts[1],
+                artist: parts[2],
+                positionMs: Double(parts[4]) ?? 0,
+                durationMs: Double(parts[5]) ?? 0
+            )
+        }
+    }
+
+    private func clearTrackState() {
+        isPlaying = false
+        songTitle = "Not Playing"
+        artistName = "-"
+        duration = 0
+        positionAtSync = 0
+    }
+
+    private func applyPlaybackState(isPlaying: Bool, title: String, artist: String, positionMs: Double, durationMs: Double) {
+        self.isPlaying = isPlaying
+        self.songTitle = title.isEmpty ? "Not Playing" : title
+        self.artistName = artist.isEmpty ? "-" : artist
+        self.duration = durationMs / 1000
+        self.positionAtSync = positionMs / 1000
+        self.syncedAt = Date()
+    }
+
     func playPause() {
-        runSpotifyCommand("playpause")
+        sendCommand(spotify: "playpause", spotifast: ["play-pause"])
     }
 
     func nextTrack() {
-        runSpotifyCommand("next track")
+        sendCommand(spotify: "next track", spotifast: ["next"])
     }
 
     func previousTrack() {
-        runSpotifyCommand("previous track")
+        sendCommand(spotify: "previous track", spotifast: ["previous"])
     }
 
     /// Jumps to a 0...1 fraction of the current track.
@@ -171,20 +247,51 @@ class SpotifyManager: ObservableObject {
         objectWillChange.send()
 
         // String(format:) is not localized, so this always uses a dot.
-        runSpotifyCommand("set player position to \(String(format: "%.3f", target))")
+        // Spotifast's `seek-to` expects an integer count of seconds.
+        sendCommand(
+            spotify: "set player position to \(String(format: "%.3f", target))",
+            spotifast: ["seek-to", "\(Int(target.rounded()))"]
+        )
     }
 
-    private func runSpotifyCommand(_ command: String) {
+    private func sendCommand(spotify spotifyCommand: String, spotifast spotifastArgs: [String]) {
+        guard let backend = activeBackend() else { return }
         DispatchQueue.global(qos: .userInitiated).async {
-            let script = """
-                if application "Spotify" is running then
-                    tell application "Spotify" to \(command)
-                end if
-            """
-            var error: NSDictionary?
-            if let appleScript = NSAppleScript(source: script) {
-                appleScript.executeAndReturnError(&error)
+            switch backend {
+            case .spotify:
+                let script = """
+                    if application "Spotify" is running then
+                        tell application "Spotify" to \(spotifyCommand)
+                    end if
+                """
+                var error: NSDictionary?
+                if let appleScript = NSAppleScript(source: script) {
+                    appleScript.executeAndReturnError(&error)
+                }
+            case .spotifast(let executableURL):
+                _ = self.runSpotifastCLI(executableURL: executableURL, arguments: spotifastArgs, captureOutput: false)
             }
+        }
+    }
+
+    @discardableResult
+    private func runSpotifastCLI(executableURL: URL, arguments: [String], captureOutput: Bool = true) -> String? {
+        let process = Process()
+        process.executableURL = executableURL
+        process.arguments = arguments
+
+        let pipe = captureOutput ? Pipe() : nil
+        process.standardOutput = pipe ?? FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+
+        do {
+            try process.run()
+            let data = pipe?.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { return nil }
+            return data.flatMap { String(data: $0, encoding: .utf8) }
+        } catch {
+            return nil
         }
     }
 }
