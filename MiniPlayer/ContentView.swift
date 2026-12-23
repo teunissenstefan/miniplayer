@@ -377,7 +377,6 @@ struct ProgressBar: View {
 
 struct ContentView: View {
     @StateObject private var spotify = SpotifyManager()
-    @State private var isHoveringClose = false
 
     private let cornerRadius: CGFloat = 13.5
 
@@ -444,7 +443,6 @@ struct ContentView: View {
                     }
                 }
             }
-            .padding(.leading, 18)
             .padding(.horizontal, 16)
             .padding(.top, 6)
             .padding(.bottom, 10)
@@ -454,26 +452,6 @@ struct ContentView: View {
             if !spotify.needsPermission {
                 ProgressBar(spotify: spotify)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            }
-
-            // Custom close button
-            Button(action: {
-                NSApplication.shared.terminate(nil)
-            }) {
-                Circle()
-                    .fill(Color.red)
-                    .frame(width: 12, height: 12)
-                    .overlay(
-                        Image(systemName: "xmark")
-                            .font(.system(size: 7, weight: .bold))
-                            .foregroundColor(isHoveringClose ? .black.opacity(0.6) : .clear)
-                    )
-            }
-            .buttonStyle(.plain)
-            .padding(.leading, 11)
-            .padding(.top, 11)
-            .onHover { hovering in
-                isHoveringClose = hovering
             }
         }
         .clipShape(shape)
