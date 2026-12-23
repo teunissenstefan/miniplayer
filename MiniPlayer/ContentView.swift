@@ -296,13 +296,40 @@ class SpotifyManager: ObservableObject {
     }
 }
 
-/// A hairline progress bar pinned to the bottom edge of the window. Click
+/// Frosted glass backdrop matching the macOS Dock.
+struct DockVisualEffectView: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .hudWindow
+    var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
+    var cornerRadius: CGFloat = 16
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = .active
+        view.wantsLayer = true
+        view.layer?.cornerRadius = cornerRadius
+        view.layer?.cornerCurve = .continuous
+        view.layer?.masksToBounds = true
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = material
+        nsView.blendingMode = blendingMode
+        nsView.state = .active
+        nsView.layer?.cornerRadius = cornerRadius
+        nsView.layer?.cornerCurve = .continuous
+    }
+}
+
+/// A hairline progress bar pinned along the bottom edge of the pill. Click
 /// anywhere along it to seek.
 struct ProgressBar: View {
     @ObservedObject var spotify: SpotifyManager
     @State private var isHovering = false
 
-    private let idleHeight: CGFloat = 2
+    private let idleHeight: CGFloat = 2.5
     private let hoverHeight: CGFloat = 4
     /// The bar is only a couple of points tall, so it gets a taller invisible
     /// strip above it to be clickable.
@@ -316,10 +343,10 @@ struct ProgressBar: View {
                 let height = isHovering ? hoverHeight : idleHeight
 
                 ZStack(alignment: .leading) {
-                    Rectangle()
-                        .fill(Color.white.opacity(0.12))
-                    Rectangle()
-                        .fill(Color.white.opacity(isHovering ? 0.9 : 0.55))
+                    Capsule()
+                        .fill(Color.primary.opacity(0.14))
+                    Capsule()
+                        .fill(Color.primary.opacity(isHovering ? 0.85 : 0.55))
                         .frame(width: geo.size.width * spotify.progress)
                 }
                 .frame(height: height)
@@ -342,6 +369,8 @@ struct ProgressBar: View {
             )
         }
         .frame(height: hitHeight)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 4)
         .opacity(spotify.duration > 0 ? 1 : 0)
     }
 }
@@ -350,9 +379,16 @@ struct ContentView: View {
     @StateObject private var spotify = SpotifyManager()
     @State private var isHoveringClose = false
 
+    private let cornerRadius: CGFloat = 13.5
+
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+
         ZStack(alignment: .topLeading) {
-            Color.black.ignoresSafeArea()
+            // On macOS 26+, the window wraps contentView in NSGlassEffectView.
+            if #unavailable(macOS 26.0) {
+                DockVisualEffectView(cornerRadius: cornerRadius)
+            }
 
             // Main content
             HStack(spacing: 16) {
@@ -408,9 +444,10 @@ struct ContentView: View {
                     }
                 }
             }
-            .padding(.leading, 16)
+            .padding(.leading, 18)
             .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.top, 6)
+            .padding(.bottom, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             // Track progress along the bottom edge
@@ -433,12 +470,18 @@ struct ContentView: View {
                     )
             }
             .buttonStyle(.plain)
-            .padding(.leading, 8)
-            .padding(.top, 10)
+            .padding(.leading, 11)
+            .padding(.top, 11)
             .onHover { hovering in
                 isHoveringClose = hovering
             }
         }
+        .clipShape(shape)
+        .overlay(
+            shape
+                .strokeBorder(Color.white.opacity(0.20), lineWidth: 0.75)
+                .allowsHitTesting(false)
+        )
     }
 }
 

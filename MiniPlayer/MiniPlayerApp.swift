@@ -62,14 +62,25 @@ struct WindowAccessor: NSViewRepresentable {
                     defer: false
                 )
 
-                // Move content to new window
-                newWindow.contentView = oldWindow.contentView
+                // Move content to new window (wrapped in native Liquid Glass on macOS 26+)
+                if #available(macOS 26.0, *) {
+                    let glassView = NSGlassEffectView(frame: oldWindow.frame)
+                    glassView.style = .clear
+                    glassView.tintColor = NSColor.black.withAlphaComponent(0.16)
+                    glassView.cornerRadius = 13.5
+                    glassView.contentView = oldWindow.contentView
+                    newWindow.contentView = glassView
+                } else {
+                    newWindow.contentView = oldWindow.contentView
+                }
 
                 // Configure window properties
                 newWindow.isMovableByWindowBackground = true
                 newWindow.level = .floating
                 newWindow.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-                newWindow.backgroundColor = .black
+                newWindow.isOpaque = false
+                newWindow.backgroundColor = .clear
+                newWindow.hasShadow = false
 
                 coordinator.attach(to: newWindow)
 
@@ -164,6 +175,7 @@ struct WindowAccessor: NSViewRepresentable {
             if needsUpdate {
                 lastDockedFrame = target
                 window.setFrame(target, display: true)
+                window.invalidateShadow()
             } else if lastDockedFrame == nil {
                 lastDockedFrame = target
             }
@@ -180,19 +192,25 @@ struct WindowAccessor: NSViewRepresentable {
             let dockHeight = screen.visibleFrame.origin.y - screen.frame.origin.y
             guard dockHeight > 0 else { return nil }
 
-            let originX = screen.visibleFrame.origin.x
+            // Match the floating macOS Dock's outer spacing and vertical alignment.
+            let edgeGap: CGFloat = 8
+            let bottomInset: CGFloat = 5
+            let topInset: CGFloat = 1
+            let height = max(dockHeight - bottomInset - topInset, 44)
+            let originX = screen.visibleFrame.origin.x + edgeGap
+            let originY = screen.frame.origin.y + bottomInset
             var width = screen.frame.width * 0.3
 
             if let dockRect = currentDockRect(),
                dockRect.minX > originX,
                dockRect.minX < screen.frame.maxX {
-                let availableWidth = dockRect.minX - originX
+                let availableWidth = dockRect.minX - originX - edgeGap
                 if availableWidth >= 40 {
                     width = availableWidth
                 }
             }
 
-            return NSRect(x: originX, y: screen.frame.origin.y, width: width, height: dockHeight)
+            return NSRect(x: originX, y: originY, width: width, height: height)
         }
     }
 }
