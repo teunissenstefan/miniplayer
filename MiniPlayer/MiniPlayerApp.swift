@@ -192,19 +192,19 @@ struct WindowAccessor: NSViewRepresentable {
             let dockHeight = screen.visibleFrame.origin.y - screen.frame.origin.y
             guard dockHeight > 0 else { return nil }
 
-            // Match the floating macOS Dock's outer spacing and vertical alignment.
-            let edgeGap: CGFloat = 8
+            // Align left edge flush with the screen and leave a tight gap before the Dock.
+            let dockGap: CGFloat = 1
             let bottomInset: CGFloat = 5
             let topInset: CGFloat = 1
             let height = max(dockHeight - bottomInset - topInset, 44)
-            let originX = screen.visibleFrame.origin.x + edgeGap
+            let originX = screen.visibleFrame.origin.x
             let originY = screen.frame.origin.y + bottomInset
             var width = screen.frame.width * 0.3
 
             if let dockRect = currentDockRect(),
                dockRect.minX > originX,
                dockRect.minX < screen.frame.maxX {
-                let availableWidth = dockRect.minX - originX - edgeGap
+                let availableWidth = dockRect.minX - originX - dockGap
                 if availableWidth >= 40 {
                     width = availableWidth
                 }
